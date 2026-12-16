@@ -45,7 +45,7 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') {
 $git = Find-Git
 $root = Find-RepoRoot
 $gradleFile = Join-Path $root 'app\build.gradle.kts'
-$notesFile = Join-Path $root 'release-notes.md'
+$releaseNotesFile = Join-Path $root 'release-notes.md'
 
 $gradle = [System.IO.File]::ReadAllText($gradleFile)
 $codeMatch = [regex]::Match($gradle, '(?m)^(\s*versionCode\s*=\s*)(\d+)(\s*)$')
@@ -79,7 +79,7 @@ $newGradle = $gradle
 $newGradle = [regex]::Replace($newGradle, '(?m)^(\s*versionCode\s*=\s*)\d+(\s*)$', "`${1}$newCode`${2}")
 $newGradle = [regex]::Replace($newGradle, '(?m)^(\s*versionName\s*=\s*")[^"]+("\s*)$', "`${1}$Version`${2}")
 [System.IO.File]::WriteAllText($gradleFile, $newGradle, $utf8)
-[System.IO.File]::WriteAllText($notesFile, $notesText + "`n", $utf8)
+[System.IO.File]::WriteAllText($releaseNotesFile, $notesText + "`n", $utf8)
 
 Write-Output "Версия: $currentName ($currentCode) -> $Version ($newCode)"
 
