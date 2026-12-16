@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Поднимает версию Mimo и отправляет коммит в main.
     GitHub Actions (.github/workflows/release.yml) сам собирает, подписывает
