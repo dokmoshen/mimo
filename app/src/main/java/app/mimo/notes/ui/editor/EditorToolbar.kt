@@ -82,15 +82,19 @@ fun EditorToolbar(
     val showFormat = type == NoteType.TEXT || type == NoteType.AUDIO
 
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(30.dp),
         color = androidx.compose.ui.graphics.lerp(backgroundColor, contentColor, 0.11f),
         border = BorderStroke(1.dp, contentColor.copy(alpha = 0.14f)),
         shadowElevation = 8.dp,
     ) {
-        Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
+        // Animate the inner content: animateContentSize clips its layer to the layout bounds,
+        // which would cut the Surface shadow under the rounded bottom corners.
+        Column(
+            Modifier
+                .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+        ) {
             AnimatedVisibility(
                 visible = formatExpanded && showFormat,
                 enter = expandVertically() + fadeIn(),

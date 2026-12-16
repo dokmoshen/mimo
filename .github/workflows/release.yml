@@ -1,0 +1,156 @@
+name: Release Mimo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/build.gradle.kts'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version
+        id: version
+        run: |
+          NAME=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)
+          CODE=$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n1)
+          if [ -z "$NAME" ] || [ -z "$CODE" ]; then
+            echo "::error::Cannot read versionName/versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=v$NAME" >> "$GITHUB_OUTPUT"
+          echo "Mimo $NAME (versionCode $CODE)"
+
+      - name: Check whether release already exists
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.version.outputs.tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release ${{ steps.version.outputs.tag }} already exists, nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 21
+        if: steps.check.outputs.publish == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        if: steps.check.outputs.publish == 'true'
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37.1" "build-tools;36.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        if: steps.check.outputs.publish == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run tests and build release
+        if: steps.check.outputs.publish == 'true'
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain --stacktrace
+
+      - name: Sign APK
+        if: steps.check.outputs.publish == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::GitHub secret $name is missing"
+              exit 1
+            fi
+          done
+
+          mkdir -p keys
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > keys/mimo-release.jks
+          trap 'rm -f keys/mimo-release.jks' EXIT
+
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
+          OUT="mimo-release.apk"
+
+          "$APKSIGNER" sign \
+            --ks keys/mimo-release.jks \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --v1-signing-enabled false \
+            --v2-signing-enabled false \
+            --v3-signing-enabled true \
+            --out "$OUT" "$UNSIGNED"
+
+          "$APKSIGNER" verify --verbose --print-certs "$OUT" | tee signer.txt
+          # Same certificate as all published Mimo releases (CN=Mimo).
+          grep -qi "41364615c862de419b59696b5fac3bdee4fc0b367234bb15e7e72e520e29a395" signer.txt || {
+            echo "::error::Unexpected signing certificate"
+            exit 1
+          }
+
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          "$AAPT2" dump badging "$OUT" | grep -q "versionName='${{ steps.version.outputs.name }}'" || {
+            echo "::error::APK versionName does not match ${{ steps.version.outputs.name }}"
+            exit 1
+          }
+
+          sha256sum "$OUT" | tee "$OUT.sha256"
+
+      - name: Create GitHub Release
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES_ARGS=(--generate-notes)
+          if [ -s release-notes.md ]; then
+            NOTES_ARGS=(--notes-file release-notes.md)
+          fi
+          gh release create "${{ steps.version.outputs.tag }}" mimo-release.apk \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Mimo ${{ steps.version.outputs.name }}" \
+            "${NOTES_ARGS[@]}"
+
+      - name: Publish APK on the site
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp mimo-release.apk docs/download/mimo-release.apk
+          if git diff --quiet -- docs/download/mimo-release.apk; then
+            echo "Site APK is already up to date."
+            exit 0
+          fi
+          git add docs/download/mimo-release.apk
+          git commit -m "Publish Mimo ${{ steps.version.outputs.name }} APK on the site"
+          git pull --rebase origin main
+          git push origin HEAD:main

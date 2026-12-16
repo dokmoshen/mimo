@@ -216,8 +216,7 @@ fun toggleList(value: TextFieldValue, format: ListFormat): TextFieldValue {
     val text = value.text
     val selectionStart = value.selection.min
     val selectionEnd = value.selection.max
-    val firstLineStart = text.lastIndexOf('\n', (selectionStart - 1).coerceAtLeast(0))
-        .let { if (it < 0) 0 else it + 1 }
+    val firstLineStart = lineStart(text, selectionStart)
     val lastLineEnd = text.indexOf('\n', selectionEnd).let { if (it < 0) text.length else it }
     val block = text.substring(firstLineStart, lastLineEnd)
     val lines = block.split('\n').toMutableList()
@@ -258,12 +257,24 @@ fun wordBounds(text: String, offset: Int): Pair<Int, Int> {
     return start to end
 }
 
+/**
+ * Index of the first character of the line containing [offset].
+ * At offset 0 the line starts at 0 even when the text begins with a line break,
+ * otherwise searching from index 0 would skip the empty first line.
+ */
+private fun lineStart(text: String, offset: Int): Int {
+    if (offset <= 0) return 0
+    val newline = text.lastIndexOf('\n', offset - 1)
+    return if (newline < 0) 0 else newline + 1
+}
+
 fun lineBounds(text: String, offset: Int): Pair<Int, Int> {
     val safe = offset.coerceIn(0, text.length)
-    val start = text.lastIndexOf('\n', (safe - 1).coerceAtLeast(0))
-        .let { if (it < 0) 0 else it + 1 }
+    val start = lineStart(text, safe)
     var end = text.indexOf('\n', safe)
     if (end < 0) end = text.length
+    // An empty first line (text starts with '\n' and offset is 0) ends before the newline.
+    if (end < start) end = start
     return start to end
 }
 
